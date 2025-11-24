@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <title>AstromonyZ v34.5 — 3D Three.js Edition (Enhanced Textures)</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; }
+        canvas { display: block; }
+        
+        /* Style cho bảng điều khiển UI */
+        #ui-panel { 
+            position: absolute; top: 10px; left: 10px; 
+            background: rgba(0, 0, 0, 0.7); 
+            color: white; padding: 10px; 
+            border-radius: 8px; 
+            font-family: sans-serif;
+            width: 250px;
+            z-index: 1000;
+        }
+        #ui-panel h3 { margin-top: 0; margin-bottom: 10px; font-size: 16px; }
+        #ui-panel label { display: block; margin-bottom: 5px; font-size: 14px; }
+        #ui-panel input[type="range"] { width: 100%; }
+
+        /* Style cho tên hành tinh (overlay) */
+        #labels-container {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 999;
+        }
+        .planet-label {
+            position: absolute;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="astronomy-3d"></canvas>
+    
+    <div id="ui-panel">
+        <h3>Điều khiển Mô phỏng</h3>
+        <label for="orbit-speed">Tốc độ Quỹ đạo:</label>
+        <input type="range" id="orbit-speed" min="0" max="10" step="0.1" value="1.0">
+        <span id="current-orbit-speed">1.0x</span>
+
+        <label for="rotation-speed" style="margin-top: 10px;">Tốc độ Tự quay:</label>
+        <input type="range" id="rotation-speed" min="0" max="5" step="0.1" value="1.0">
+        <span id="current-rotation-speed">1.0x</span>
+    </div>
+
+    <div id="labels-container"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        // Data Hành tinh (Thêm đường dẫn Texture)
+        const PLANET_DATA = [
+            { id: 'mercury', name: 'Mercury', size: 0.05, distance: 0.4, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/mercurymap.jpg' },
+            { id: 'venus', name: 'Venus', size: 0.12, distance: 0.7, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/venusmap.jpg' },
+            { id: 'earth', name: 'Earth', size: 0.13, distance: 1.0, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/earth_atmos_2048.jpg', cloudTexture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/earth_clouds_1024.png' },
+            { id: 'mars', name: 'Mars', size: 0.07, distance: 1.5, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/mars_1k_color.jpg' },
+            { id: 'jupiter', name: 'Jupiter', size: 0.5, distance: 5.2, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/jupiter.jpg' },
+            { id: 'saturn', name: 'Saturn', size: 0.45, distance: 9.5, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/saturnmap.jpg', ringTexture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/saturnringcolor.jpg' },
+            { id: 'uranus', name: 'Uranus', size: 0.25, distance: 19.2, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/uranusmap.jpg' },
+            { id: 'neptune', name: 'Neptune', size: 0.24, distance: 30.0, texture: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/neptunemap.jpg' }
+        ];
+
+        // Hằng số tốc độ (tốc độ trực quan)
+        const ORBIT_SPEED_CONSTANT = 0.0029; 
+
+        // ------------------ Three.js Setup ------------------
+        const canvas = document.getElementById('astronomy-3d');
+        const labelsContainer = document.getElementById('labels-container');
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.outputEncoding = THREE.sRGBEncoding; // Quan trọng cho màu sắc texture chính xác
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        camera.position.set(0, 5, 20); 
+        controls.update();
+
+        // ------------------ Control Variables ------------------
+        let orbitSpeedFactor = 1.0;
+        let rotationSpeedFactor = 1.0;
+        
+        // ------------------ UI Event Listeners ------------------
+        const orbitSpeedCtrl = document.getElementById('orbit-speed');
+        const rotationSpeedCtrl = document.getElementById('rotation-speed');
+        const currentOrbitSpeed = document.getElementById('current-orbit-speed');
+        const currentRotationSpeed = document.getElementById('current-rotation-speed');
+
+        orbitSpeedCtrl.addEventListener('input', (e) => {
+            orbitSpeedFactor = parseFloat(e.target.value);
+            currentOrbitSpeed.textContent = orbitSpeedFactor.toFixed(1) + 'x';
+        });
+
+        rotationSpeedCtrl.addEventListener('input', (e) => {
+            rotationSpeedFactor = parseFloat(e.target.value);
+            currentRotationSpeed.textContent = rotationSpeedFactor.toFixed(1) + 'x';
+        });
+
+        // ------------------ Lights (Updated for PBR Materials) ------------------
+        
+        // Sun (Object - Material changed to Basic for consistent brightness)
+        const sunGeometry = new THREE.SphereGeometry(1.5, 32, 32);
+        const sunMaterial = new THREE.MeshBasicMaterial({ color: 0xffffee, emissive: 0xffffee, emissiveIntensity: 1 }); // Phát sáng
+        const sun = new THREE.Mesh(sunGeometry, sunMaterial);
+        scene.add(sun);
+
+        // Actual Light Source from Sun
+        const sunLight = new THREE.PointLight(0xffffff, 1.5, 200); // Tăng cường độ ánh sáng
+        scene.add(sunLight);
+
+        // Ambient Light (helps illuminate shadowed areas, but keep low)
+        const ambientLight = new THREE.AmbientLight(0x222222); 
+        scene.add(ambientLight);
+
+        // Optional: Hemisphere Light for better overall ambient lighting
+        // const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.5);
+        // scene.add(hemisphereLight);
+
+        // ------------------ Star Field (WITH TWINKLE EFFECT & FIXES) ------------------
+        
+        const starsCount = 5000;
+        const starsGeometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(starsCount * 3);
+        const starProperties = []; 
+        const sizes = new Float32Array(starsCount); 
+
+        for (let i = 0; i < starsCount * 3; i += 3) {
+            positions[i] = THREE.MathUtils.randFloatSpread(500);
+            positions[i + 1] = THREE.MathUtils.randFloatSpread(500);
+            positions[i + 2] = THREE.MathUtils.randFloatSpread(500);
+            
+            const props = {
+                baseSize: 0.1 + Math.random() * 0.1,
+                twinkleSpeed: 0.5 + Math.random() * 1.5,
+                twinkleOffset: Math.random() * Math.PI * 2 
+            };
+            starProperties.push(props);
+            
+            sizes[i / 3] = props.baseSize; 
+        }
+
+        starsGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        starsGeometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1)); 
+
+        const vertexShader = `
+            attribute float size;
+            void main() {
+                vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
+                gl_PointSize = size * ( 300.0 / -mvPosition.z );
+                gl_Position = projectionMatrix * mvPosition;
+            }
+        `;
+
+        const fragmentShader = `
+            uniform vec3 color;
+            void main() {
+                gl_FragColor = vec4( color, 1.0 );
+            }
+        `;
+
+        const starsMaterial = new THREE.ShaderMaterial({
+            uniforms: {
+                color: { value: new THREE.Color(0xffffff) }
+            },
+            vertexShader: vertexShader,
+            fragmentShader: fragmentShader,
+            blending: THREE.AdditiveBlending, 
+            depthTest: false,
+            transparent: true
+        });
+
+        const starField = new THREE.Points(starsGeometry, starsMaterial);
+        scene.add(starField);
+
+        // ------------------ Create Planets (WITH TEXTURES) ------------------
+
+        const planets = [];
+        const textureLoader = new THREE.TextureLoader();
+
+        PLANET_DATA.forEach(data => {
+            const calculatedSpeed = ORBIT_SPEED_CONSTANT / Math.sqrt(data.distance);
+            data.baseSpeed = calculatedSpeed; 
+
+            const planetGeometry = new THREE.SphereGeometry(data.size, 32, 32);
+            let planetMaterial;
+
+            if (data.texture) {
+                const mapTexture = textureLoader.load(data.texture);
+                planetMaterial = new THREE.MeshStandardMaterial({ map: mapTexture });
+            } else {
+                planetMaterial = new THREE.MeshStandardMaterial({ color: 0xcccccc }); // Fallback
+            }
+            
+            const planet = new THREE.Mesh(planetGeometry, planetMaterial);
+            planet.userData = { ...data };
+            
+            // Add clouds for Earth
+            if (data.id === 'earth' && data.cloudTexture) {
+                const cloudGeometry = new THREE.SphereGeometry(data.size * 1.02, 32, 32); // Slightly larger
+                const cloudMap = textureLoader.load(data.cloudTexture);
+                const cloudMaterial = new THREE.MeshStandardMaterial({
+                    map: cloudMap,
+                    transparent: true,
+                    blending: THREE.AdditiveBlending, // Cho phép mây trong suốt và sáng
+                    opacity: 0.8 // Độ trong suốt của mây
+                });
+                const clouds = new THREE.Mesh(cloudGeometry, cloudMaterial);
+                planet.add(clouds); // Mây là con của Trái đất để xoay cùng
+                planet.userData.clouds = clouds;
+            }
+
+            const orbitGeometry = new THREE.RingGeometry(data.distance - 0.02, data.distance + 0.02, 100);
+            const orbitMaterial = new THREE.MeshBasicMaterial({ color: 0x333333, side: THREE.DoubleSide });
+            const orbit = new THREE.Mesh(orbitGeometry, orbitMaterial);
+            orbit.rotation.x = Math.PI / 2;
+            scene.add(orbit);
+
+            // Ring for Saturn (with texture)
+            if (data.ringTexture) {
+                const ringGeometry = new THREE.RingGeometry(data.size * 1.5, data.size * 2.5, 64); // Kích thước vòng đai tương đối
+                const ringMap = textureLoader.load(data.ringTexture);
+                const ringMaterial = new THREE.MeshStandardMaterial({
+                    map: ringMap,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.8
+                });
+                const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+                // Xoay và nghiêng vòng đai của Sao Thổ
+                ring.rotation.x = Math.PI / 2; // Nằm ngang
+                ring.rotation.y = Math.PI / 8; // Nghiêng nhẹ
+                planet.add(ring); 
+            }
+
+            planet.position.x = data.distance; 
+            scene.add(planet);
+            planets.push(planet);
+
+            const label = document.createElement('div');
+            label.className = 'planet-label';
+            label.textContent = data.name;
+            labelsContainer.appendChild(label);
+            planet.userData.labelEl = label;
+        });
+
+        // ------------------ Update Label Position Function ------------------
+        const tempV = new THREE.Vector3(); 
+
+        function updateLabels() {
+            planets.forEach(planet => {
+                const label = planet.userData.labelEl;
+                if (!label) return;
+
+                planet.updateWorldMatrix(true, false);
+                planet.getWorldPosition(tempV);
+
+                tempV.project(camera);
+
+                const x = (tempV.x * 0.5 + 0.5) * window.innerWidth;
+                const y = (-tempV.y * 0.5 + 0.5) * window.innerHeight;
+
+                label.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+
+                const distance = camera.position.distanceTo(planet.position);
+                if (distance > 40 || tempV.z > 1) { 
+                    label.style.display = 'none';
+                } else {
+                    label.style.display = 'block';
+                    label.style.opacity = Math.max(0.4, 1 - distance / 25);
+                }
+            });
+        }
+
+        // ------------------ Logic Animation ------------------
+
+        const clock = new THREE.Clock();
+        const starSizesAttribute = starsGeometry.getAttribute('size');
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const elapsedTime = clock.getElapsedTime();
+
+            // 1. Cập nhật Hiệu ứng Ngôi sao Lấp lánh
+            for (let i = 0; i < starsCount; i++) {
+                const { baseSize, twinkleSpeed, twinkleOffset } = starProperties[i];
+                const pulse = (Math.sin(elapsedTime * twinkleSpeed + twinkleOffset) + 1) * 0.5;
+                starSizesAttribute.array[i] = baseSize + pulse * 0.15;
+            }
+            starSizesAttribute.needsUpdate = true;
+
+            // 2. Cập nhật Hành tinh
+            planets.forEach(planet => {
+                const data = planet.userData;
+                if (!data || !data.baseSpeed) return;
+
+                const angle = elapsedTime * data.baseSpeed * orbitSpeedFactor;
+                planet.position.x = data.distance * Math.cos(angle);
+                planet.position.z = data.distance * Math.sin(angle); 
+
+                planet.rotation.y += 0.005 * rotationSpeedFactor; 
+
+                // Xoay mây của Trái đất hơi khác so với Trái đất
+                if (planet.userData.clouds) {
+                    planet.userData.clouds.rotation.y += 0.003 * rotationSpeedFactor;
+                }
+            });
+
+            controls.update(); 
+            updateLabels();
+            renderer.render(scene, camera); 
+        }
+
+        // Xử lý thay đổi kích thước cửa sổ
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
